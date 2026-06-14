@@ -1,0 +1,111 @@
+# =============================================================================
+# StremX — Development Docker Compose Override
+# =============================================================================
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
+#
+# This file overrides production settings for local development:
+#   - Mounts source code as volumes for hot-reload
+#   - Runs dev servers instead of production builds
+#   - Exposes debug ports
+#   - Uses the generic Dockerfile with build args
+# =============================================================================
+
+services:
+  # ===========================================================================
+  # Infrastructure — inherit from docker-compose.yml, only override what's needed
+  # ===========================================================================
+
+  postgres:
+    ports:
+      - "5432:5432"
+
+  redis:
+    ports:
+      - "6379:6379"
+
+  # ===========================================================================
+  # Application Services — mount source code for hot-reload
+  # ===========================================================================
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+      target: base
+    volumes:
+      - .:/app
+      - /app/node_modules
+    command: ["bun", "run", "--filter=api", "dev"]
+    environment:
+      NODE_ENV: development
+      PORT: 4000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-stremx}:${POSTGRES_PASSWORD:-stremx_secret}@postgres:5432/${POSTGRES_DB:-stremx}
+      REDIS_URL: redis://redis:6379
+    ports:
+      - "4000:4000"
+      - "9229:9229"  # Node.js debug port
+
+  worker:
+    build:
+      context: .
+      dockerfile: apps/worker/Dockerfile
+      target: base
+    volumes:
+      - .:/app
+      - /app/node_modules
+      - media_data:/app/data
+    command: ["bun", "run", "--filter=worker", "dev"]
+    environment:
+      NODE_ENV: development
+      DATABASE_URL: postgresql://${POSTGRES_USER:-stremx}:${POSTGRES_PASSWORD:-stremx_secret}@postgres:5432/${POSTGRES_DB:-stremx}
+      REDIS_URL: redis://redis:6379
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: base
+      args:
+        APP_NAME: web
+    volumes:
+      - .:/app
+      - /app/node_modules
+    command: ["bun", "run", "--filter=web", "dev"]
+    environment:
+      NODE_ENV: development
+      PORT: 3000
+      API_URL: http://api:4000
+    ports:
+      - "3000:3000"
+
+  docs:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: base
+      args:
+        APP_NAME: docs
+    volumes:
+      - .:/app
+      - /app/node_modules
+    command: ["bun", "run", "--filter=docs", "dev"]
+    environment:
+      NODE_ENV: development
+      PORT: 3001
+    ports:
+      - "3001:3001"
+    profiles:
+      - full
+
+  # Nginx is not needed in dev — apps are accessed directly
+  nginx:
+    profiles:
+      - proxy
+
+# =============================================================================
+# Volumes
+# =============================================================================
+volumes:
+  media_data:
+    driver: local

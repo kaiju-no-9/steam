@@ -1,0 +1,59 @@
+# Dependencies
+node_modules
+**/node_modules
+
+# Build outputs
+.next
+**/.next
+dist
+**/dist
+.turbo
+**/.turbo
+
+# Version control
+.git
+.gitignore
+
+# IDE
+.vscode
+.idea
+*.swp
+*.swo
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Environment files (use build args or runtime env instead)
+.env
+.env.local
+.env.*.local
+
+# Logs
+*.log
+npm-debug.log*
+
+# Test files
+__tests__
+**/__tests__
+*.test.ts
+*.test.tsx
+*.spec.ts
+*.spec.tsx
+coverage
+**/coverage
+
+# Documentation
+docs
+README.md
+*.md
+!packages/*/README.md
+
+# Docker files (prevent recursive inclusion)
+docker-compose*.yml
+Dockerfile
+
+# Misc
+.prettierrc
+.prettierignore
+.eslintrc*

@@ -1,0 +1,176 @@
+# =============================================================================
+# StremX — Production Docker Compose
+# =============================================================================
+# Usage:
+#   docker compose up -d              # Start all services
+#   docker compose up -d api worker   # Start specific services
+#   docker compose logs -f api        # Follow logs for a service
+#   docker compose down -v            # Stop and remove volumes
+# =============================================================================
+
+services:
+  # ===========================================================================
+  # Infrastructure Services
+  # ===========================================================================
+
+  postgres:
+    image: postgres:17-alpine
+    container_name: stremx-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-stremx}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-stremx_secret}
+      POSTGRES_DB: ${POSTGRES_DB:-stremx}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infra/docker/postgres.conf:/etc/postgresql/postgresql.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-stremx}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - stremx-network
+
+  redis:
+    image: redis:7-alpine
+    container_name: stremx-redis
+    restart: unless-stopped
+    command: redis-server /usr/local/etc/redis/redis.conf
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+      - ./infra/docker/redis.conf:/usr/local/etc/redis/redis.conf:ro
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - stremx-network
+
+  # ===========================================================================
+  # Application Services
+  # ===========================================================================
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    container_name: stremx-api
+    restart: unless-stopped
+    ports:
+      - "${API_PORT:-4000}:4000"
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-stremx}:${POSTGRES_PASSWORD:-stremx_secret}@postgres:5432/${POSTGRES_DB:-stremx}
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - stremx-network
+
+  worker:
+    build:
+      context: .
+      dockerfile: apps/worker/Dockerfile
+    container_name: stremx-worker
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-stremx}:${POSTGRES_PASSWORD:-stremx_secret}@postgres:5432/${POSTGRES_DB:-stremx}
+      REDIS_URL: redis://redis:6379
+    volumes:
+      - media_data:/app/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - stremx-network
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        APP_NAME: web
+    container_name: stremx-web
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-3000}:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      API_URL: http://api:4000
+    command: ["bun", "run", "--filter=web", "start"]
+    depends_on:
+      - api
+    networks:
+      - stremx-network
+
+  docs:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        APP_NAME: docs
+    container_name: stremx-docs
+    restart: unless-stopped
+    ports:
+      - "${DOCS_PORT:-3001}:3001"
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+    command: ["bun", "run", "--filter=docs", "start"]
+    networks:
+      - stremx-network
+    profiles:
+      - full
+
+  # ===========================================================================
+  # Reverse Proxy
+  # ===========================================================================
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: stremx-nginx
+    restart: unless-stopped
+    ports:
+      - "${NGINX_PORT:-80}:80"
+      - "${NGINX_SSL_PORT:-443}:443"
+    volumes:
+      - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./infra/nginx/hls.conf:/etc/nginx/conf.d/hls.conf:ro
+      - media_data:/srv/media:ro
+    depends_on:
+      - api
+      - web
+    networks:
+      - stremx-network
+
+# =============================================================================
+# Volumes
+# =============================================================================
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+  media_data:
+    driver: local
+
+# =============================================================================
+# Networks
+# =============================================================================
+networks:
+  stremx-network:
+    driver: bridge
